@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
+    "build:site": "node scripts/build-site-replay.mjs && vite build --mode sites",
     "test": "node --test tests/*.test.js",
     "corpus:build:v1": "node corpus/v1/build.js",
     "corpus:serve:v1": "node corpus/v1/start.js",

@@ -1,22 +1,27 @@
 {
   "name": "guanchao-topic-space",
-  "version": "14.0.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
-    "dev:all": "node scripts/dev-all.mjs",
-    "corpus:build": "node corpus/build.js",
-    "corpus:serve": "node corpus/producer.js",
-    "build": "vite build && node scripts/build-worker.mjs",
-    "test": "node --test tests/*.test.js"
+    "build": "vite build",
+    "test": "node --test tests/*.test.js",
+    "corpus:build:v1": "node corpus/v1/build.js",
+    "corpus:serve:v1": "node corpus/v1/start.js",
+    "demo:v1": "node scripts/v1-demo.mjs",
+    "start:v1": "node server/v1/main.js",
+    "test:contract:v1": "node scripts/v1-contract.mjs",
+    "test:integration:v1": "node --test tests/v1-integration.test.js",
+    "test:load:v1": "node scripts/v1-load.mjs"
   },
   "dependencies": {
     "d3": "^7.9.0",
     "lucide-react": "^0.468.0",
     "motion": "^14.14.0",
     "react": "^19.2.0",
-    "react-dom": "^19.2.0"
+    "react-dom": "^19.2.0",
+    "stopwords-zh": "0.4.0"
   },
   "devDependencies": {
     "vite": "^6.1.0"

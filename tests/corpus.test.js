@@ -1,91 +1,79 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import zlib from 'node:zlib';
-import {buildWindow,aggregateRecords,generateTopic} from '../corpus/generate.js';
-import {publicRecord,validateRecord} from '../corpus/schema.js';
-import {instance} from '../shared/topics.js';
-import {buildWordTree,countTreeNodes} from '../shared/word-tree.js';
+import {analysisTokens,tokenizeChinese} from '../shared/chinese-segmentation.js';
+import {isKeywordToken,isWordToken} from '../shared/corpus.js';
+import {backgroundTerms,rankKeywords} from '../server/v1/keywords.js';
+import {buildWordTree} from '../shared/word-tree.js';
 
-const END=Date.UTC(2026,10,25,12,0,0);
-const OUT=path.join(os.tmpdir(),'guanchao-corpus-'+process.pid);
-
-test.after(()=>{try{fs.rmSync(OUT,{recursive:true,force:true});}catch{}});
-
-test('corpus build produces three-layer records with consistent parents and counts',()=>{
- const manifest=buildWindow({end:END,days:1,total:3000,maxTopics:4,outDir:OUT,seed:'test',log:()=>{}});
- assert.ok(manifest.topics.length>0);
- assert.ok(manifest.total>0);
- assert.ok(manifest.counts.posts>0&&manifest.counts.comments>0);
- assert.ok(fs.existsSync(path.join(OUT,'aggregates/hourly.ndjson')));
- const entry=manifest.topics[0],topic=instance(entry.slot);
- const lines=zlib.gunzipSync(fs.readFileSync(path.join(OUT,entry.file))).toString().trim().split('\n').map(JSON.parse);
- assert.ok(lines.length>0);
- const posts=new Map(lines.filter(r=>r.layer==='post').map(p=>[p.id,p]));
- const comments=new Map(lines.filter(r=>r.layer==='comment').map(c=>[c.id,c]));
- for(const record of lines){
-  assert.deepEqual(validateRecord(record,topic),[],record.id);
-  assert.ok(record.weight>=0&&record.weight<=100,record.id);
-  if(record.layer==='post')assert.equal(posts.has(record.id),true);
-  if(record.layer==='comment'){assert.equal(posts.has(record.parentId),true);assert.equal(record.rootId,record.parentId);}
-  if(record.layer==='reply'){assert.equal(comments.has(record.parentId),true);assert.equal(record.rootId,comments.get(record.parentId).rootId);}
+test('word tree keeps four meaningful layers within a sentence and stops at the next sentence',()=>{
+ const tokens=['退款','希望','，','凭证','、','住宿','和','交通','与','补偿','。','审核'];
+ const records=Array.from({length:3},()=>({tokens,text:tokens.join('')}));
+ const {left,right}=buildWordTree(records,'退款');
+ assert.equal(left.children.length,0);
+ let node=right;
+ for(const term of ['凭证','住宿','交通','补偿']){
+  assert.equal(node.children.length,1);
+  node=node.children[0];
+  assert.equal(node.token,term);
  }
- const commentCounts=new Map();
- for(const c of lines.filter(r=>r.layer==='comment'))commentCounts.set(c.parentId,(commentCounts.get(c.parentId)||0)+1);
- for(const post of posts.values())assert.equal(post.metrics.comments,commentCounts.get(post.id)||0);
- const replyCounts=new Map();
- for(const r of lines.filter(r=>r.layer==='reply'))replyCounts.set(r.parentId,(replyCounts.get(r.parentId)||0)+1);
- for(const comment of comments.values())assert.equal(comment.metrics.replies,replyCounts.get(comment.id)||0);
- assert.ok(new Set(lines.map(r=>r.emotion)).size>=5);
+ assert.equal(node.children.length,0);
+ const stopped=buildWordTree(records,'补偿');
+ assert.equal(stopped.right.children.length,0);
 });
 
-test('aggregate buckets conserve weighted and raw counts',()=>{
- const topic=instance(5205);
- const lines=generateTopic(topic,800,{seed:'test'});
- const rows=aggregateRecords(lines);
- const weighted=[0,0,0,0,0],raw=[0,0,0,0,0];
- for(const row of rows){row.weighted.forEach((v,i)=>weighted[i]+=v);row.raw.forEach((v,i)=>raw[i]+=v);}
- for(let i=0;i<5;i++){
-  const expectedWeight=lines.filter(r=>r.cluster===i).reduce((sum,r)=>sum+r.weight,0);
-  const expectedRaw=lines.filter(r=>r.cluster===i).length;
-  assert.ok(Math.abs(weighted[i]-expectedWeight)<1e-6);
-  assert.equal(raw[i],expectedRaw);
- }
- const emotionTotal=Object.values(rows.reduce((acc,row)=>{for(const [id,v] of Object.entries(row.emotions))acc[id]=(acc[id]||0)+v;return acc;},{})).reduce((a,b)=>a+b,0);
- const weightTotal=lines.reduce((sum,r)=>sum+r.weight,0);
- assert.ok(Math.abs(emotionTotal-weightTotal)<1e-6);
+test('retokenizes Chinese text without losing source characters or splitting domain terms',()=>{
+ const text='网友说，售票平台的原路退款已经到账。AI 回复 @ticket https://example.com/a。';
+ assert.equal(tokenizeChinese(text).join(''),text);
+ assert.deepEqual(analysisTokens(text).filter(isWordToken),['售票平台','原路退款','到账','ai','回复']);
 });
 
-test('generation is deterministic and public records hide impressions',()=>{
- const topic=instance(5205);
- const a=generateTopic(topic,300,{seed:'test'});
- const b=generateTopic(topic,300,{seed:'test'});
- assert.deepEqual(a,b);
- const withImpressions=a.filter(r=>r.layer!=='post');
- assert.ok(withImpressions.length>0);
- for(const record of withImpressions.slice(0,20)){
-  const pub=publicRecord(record);
-  assert.equal('impressions' in pub.metrics,false);
-  assert.equal('position' in pub.metrics,false);
-  assert.equal(pub.text,record.text);
- }
+test('word tree uses the same lexical segmentation and stops at line breaks',()=>{
+ const tokens=analysisTokens('警方核验完整录音与通话记录。\n主办方公告');
+ const {right,count}=buildWordTree([{tokens}],'完整录音',{minCount:1});
+ assert.equal(count,1);
+ assert.deepEqual(right.children.map(child=>child.token),['通话记录']);
+ assert.equal(right.children[0].children.length,0);
+ const nextLine=buildWordTree([{tokens:analysisTokens('完整录音\n通话记录')}],'完整录音',{minCount:1});
+ assert.equal(nextLine.right.children.length,0);
 });
 
-test('word tree stays a deterministic, pruned bidirectional trie on corpus tokens',()=>{
- const topic=instance(5205);
- const lines=generateTopic(topic,600,{seed:'test'});
- const cluster=lines.filter(r=>r.cluster===2&&r.layer==='comment');
- const root=cluster.flatMap(r=>r.keywords).find(w=>w&&w.length>=2);
- assert.ok(root);
- const tree=buildWordTree(cluster,root),again=buildWordTree(cluster,root);
- assert.deepEqual(tree,again);
- assert.ok(tree.count>0);
- assert.ok(tree.left&&tree.right);
- assert.ok(countTreeNodes(tree.left)<=31);
- assert.ok(countTreeNodes(tree.right)<=31);
- const nodes=[];const walk=n=>{nodes.push(n);n.children.forEach(walk);};tree.left&&walk(tree.left);tree.right&&walk(tree.right);
- assert.ok(nodes.length>0);
- for(const node of nodes){assert.ok(node.count>=3);assert.ok(node.children.length<=5);}
+test('keyword ranking excludes template filler and unsupported terms without filling a quota',()=>{
+ const texts=['仍旧不了，售票平台开放退款。','凭证可以人工登记。','一批人判断使用。','一批人判断使用。',
+  '售票平台原路退款。','售票平台已开放退款。','司机休息安排只能等。'];
+ const records=texts.slice(0,-1).map(text=>({text,tokens:analysisTokens(text)}));
+ const topic={title:'音乐节取消与退票',viewpoints:[{label:'希望售票平台原路退款'}]};
+ const words=rankKeywords(records,topic,backgroundTerms(['凭证|可以|使用'])).map(item=>item.word);
+ assert.ok(words.includes('售票平台'));
+ assert.ok(words.includes('开放退款'));
+ assert.ok(words.includes('原路退款'));
+ assert.equal(words.includes('凭证'),false);
+ assert.equal(words.includes('使用'),false);
+ assert.equal(words.includes('仍旧'),false);
+ assert.equal(words.includes('司机休息'),false);
+ assert.ok(words.length<8);
+});
+
+test('the public stop list suppresses connective words and cloud-only filler preserves context',()=>{
+ for(const word of ['据此','由此可见','与此同时','来说'])assert.equal(isWordToken(word),false,word);
+ for(const word of ['没想到','实话','更有','心里','使用者']){
+  assert.equal(isWordToken(word),true,word);
+  assert.equal(isKeywordToken(word),false,word);
+ }
+ for(const word of ['原路退款','差旅补助','夜班','线路','司机'])assert.equal(isKeywordToken(word),true,word);
+});
+
+test('a dominant word does not suppress rarer topic terms or repeated contextual terms',()=>{
+ const topic={title:'音乐节取消与退票'};
+ const texts=[
+  ...Array.from({length:18},(_,index)=>`第 ${index+1} 条音乐节通知。`),
+  '售票平台公布差旅补助，留存发票。','第二天在售票平台提交发票。',
+  '售票平台提示等待核销。','希望确认核销进度。','判断需求、使用、提供。'
+ ];
+ const records=texts.map(text=>({text,tokens:analysisTokens(text)}));
+ const words=rankKeywords(records,topic).map(item=>item.word);
+ assert.ok(words.includes('差旅补助'));
+ assert.ok(words.includes('发票'));
+ assert.ok(!words.includes('判断'));
+ assert.ok(!words.includes('使用'));
+ assert.ok(!words.includes('核销'));
 });

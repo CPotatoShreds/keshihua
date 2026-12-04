@@ -3,13 +3,13 @@
 // 本文件只做演示用的确定性抽样表，不代表 DUTIR 官方标注结果。
 
 export const DUTIR_GROUPS=[
- {id:'joy',title:'乐',color:'#d9a441'},
- {id:'like',title:'好',color:'#6f9e7a'},
+ {id:'joy',title:'乐',color:'#ba923d'},
+ {id:'like',title:'好',color:'#67977f'},
  {id:'anger',title:'怒',color:'#c8564f'},
  {id:'sorrow',title:'哀',color:'#6f86a8'},
  {id:'fear',title:'惧',color:'#8b7aa8'},
  {id:'disgust',title:'恶',color:'#a0846a'},
- {id:'surprise',title:'惊',color:'#5aa3a8'},
+ {id:'surprise',title:'惊',color:'#4f929f'},
  {id:'neutral',title:'中性',color:'#a9b3b8'}
 ];
 
@@ -42,6 +42,50 @@ export const NEUTRAL_ID='e21';
 export const EMOTION_BY_ID=new Map(DUTIR.map(e=>[e.id,e]));
 export const EMOTION_IDS=DUTIR.map(e=>e.id);
 export const EMOTION_TITLES=Object.fromEntries(DUTIR.map(e=>[e.id,e.title]));
+
+const groupTitles={
+ joy:'喜悦',like:'赞许',anger:'愤怒',sorrow:'悲伤',fear:'恐惧',disgust:'反感',surprise:'惊讶',neutral:'无情绪'
+};
+
+export const EMOTION_GROUPS=DUTIR_GROUPS.map(group=>({
+ id:'group:'+group.id,title:groupTitles[group.id],color:group.color
+}));
+const displayGroups=new Map(DUTIR_GROUPS.map((group,index)=>[group.id,EMOTION_GROUPS[index]]));
+const displayIds=new Set(EMOTION_GROUPS.map(group=>group.id));
+const legacyGroups=new Map([
+ ['joy',['group:joy','group:like']],
+ ['anger',['group:anger','group:disgust']],
+ ['sadness',['group:sorrow']],
+ ['fear',['group:fear','group:surprise']]
+]);
+
+// Older fixtures contain zero-padded ids. Numeric history stores null labels as unlabeled.
+const canonicalEmotionId=id=>typeof id==='string'&&/^e0\d$/.test(id)?'e'+Number(id.slice(1)):id;
+
+export function emotionCategory(id){
+ const key=id==null||id==='unlabeled'?NEUTRAL_ID:canonicalEmotionId(id);
+ return displayGroups.get(EMOTION_BY_ID.get(key)?.group)??null;
+}
+
+export function groupEmotions(counts){
+ const weights=new Map();
+ for(const [id,value] of Object.entries(counts??{})){
+  const category=emotionCategory(id);
+  const heat=Number(value);
+  if(category&&Number.isFinite(heat)&&heat>0){
+   weights.set(category.id,(weights.get(category.id)??0)+heat);
+  }
+ }
+ return EMOTION_GROUPS.map(group=>({...group,value:weights.get(group.id)??0}));
+}
+
+export function emotionMatches(id,filter){
+ if(!filter)return true;
+ const group=emotionCategory(id)?.id;
+ if(displayIds.has(filter))return group===filter;
+ if(legacyGroups.has(filter))return legacyGroups.get(filter).includes(group);
+ return id!=null&&canonicalEmotionId(id)===canonicalEmotionId(filter);
+}
 
 export function emotion(id){return EMOTION_BY_ID.get(id)||EMOTION_BY_ID.get(NEUTRAL_ID);}
 export function emotionGroup(id){return emotion(id).group;}

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {DUTIR,DUTIR_GROUPS,EMOTION_MIX,NEUTRAL_ID,EMOTION_IDS,topEmotions,dominantEmotion,emotionMix} from '../shared/dutir.js';
+import {DUTIR,DUTIR_GROUPS,EMOTION_MIX,NEUTRAL_ID,EMOTION_IDS,topEmotions,dominantEmotion,emotionMix,EMOTION_GROUPS,emotionCategory,groupEmotions,emotionMatches} from '../shared/dutir.js';
 
 test('DUTIR has 21 subcategories plus a neutral bucket',()=>{
  assert.equal(DUTIR.length,22);
@@ -42,4 +42,30 @@ test('topEmotions keeps at most n real emotions and merges the rest',()=>{
  assert.ok(all.every(e=>e.id!=='other'));
  assert.equal(dominantEmotion(counts),'e21');
  assert.equal(dominantEmotion({}),NEUTRAL_ID);
+});
+
+test('the eight display groups assign every DUTIR id exactly once',()=>{
+ assert.deepEqual(EMOTION_GROUPS.map(group=>group.title),['喜悦','赞许','愤怒','悲伤','恐惧','反感','惊讶','无情绪']);
+ const ids=EMOTION_GROUPS.map(group=>group.id);
+ for(const id of EMOTION_IDS){
+  assert.ok(ids.includes(emotionCategory(id).id),id);
+  assert.equal(ids.filter(filter=>emotionMatches(id,filter)).length,1,id);
+ }
+ const grouped=groupEmotions({e0:1,e3:2,e05:4,e7:8,e8:16,e12:32,e15:64,e20:128,e21:256,unlabeled:512});
+ assert.deepEqual(grouped.map(group=>group.value),[1,6,8,16,32,64,128,768]);
+ assert.equal(emotionMatches(null,'group:neutral'),true);
+ assert.equal(emotionMatches('unlabeled','group:neutral'),true);
+ assert.equal(emotionMatches('unknown','group:neutral'),false);
+ assert.equal(emotionMatches('e4','group:joy'),false);
+ assert.equal(emotionMatches('e15','group:anger'),false);
+ assert.equal(emotionMatches('e20','group:fear'),false);
+});
+
+test('discussion still accepts earlier grouped and exact filters',()=>{
+ assert.equal(emotionMatches('e05','joy'),true);
+ assert.equal(emotionMatches('e05','e5'),true);
+ assert.equal(emotionMatches('e15','anger'),true);
+ assert.equal(emotionMatches('e20','fear'),true);
+ assert.equal(emotionMatches('e9','sadness'),true);
+ assert.equal(emotionMatches(null,'joy'),false);
 });
